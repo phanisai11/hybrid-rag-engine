@@ -1,0 +1,74 @@
+# PRD — Hybrid RAG Engine
+
+## 1. Overview
+
+A from-scratch hybrid retrieval engine demonstrating the four-arm pattern used in production RAG: **dense vector** (semantic similarity), **BM25** (exact terms), **semantic expansion** (synonym-aware), and **GraphRAG** (entity-relationship graph). Results fuse via Reciprocal Rank Fusion.
+
+## 2. Architecture
+
+```
+corpus/*.md ──► chunker ──► chunks[] ──┬─► store.chunks + chunks_fts (BM25)
+                                      ├─► store.chunks.vector (JSON, cosine arm)
+                                      └─► graph.kg_entities/kg_edges (GraphRAG)
+
+query ──► 4 arms in parallel ──► RRF fusion ──► rerank ──► cited results
+```
+
+### Modules
+
+| Module | Responsibility |
+|---|---|
+| `chunker.py` | Markdown section-aware chunking (~120 words, 20 overlap), heading-prefixed chunks |
+| `embed.py` | `HashEmbedder` — deterministic 256-dim signed feature hashing; `cosine()` |
+| `store.py` | SQLite: `docs`, `chunks` (with JSON vector), `chunks_fts` (FTS5 porter) |
+| `graph.py` | `GraphBuilder` — entity extraction (capitalized phrases, hyphenated IDs, tech keywords), co-occurrence + explicit relation edges (`depends on`, `owned by`...); `expand()` for query-time graph walk |
+| `search.py` | `HybridSearch` — 4 arms + `_rrf()` fusion + `search()`/`index_file()` |
+| `cli.py` | `hybrag index|query|stats` |
+
+## 3. Retrieval Arms
+
+| Arm | Mechanism | Catches |
+|---|---|---|
+| vector | cosine(qvec, chunk_vec) top-20 | semantic paraphrases |
+| bm25 | FTS5 `bm25()` on OR-ed quoted tokens | exact terms, IDs, error strings |
+| semantic | synonym-expanded FTS (SYNONYMS map) | vocabulary mismatch ("db"→"database") |
+| graph | query entities → 1-hop neighbors → chunk entity-hit ratio | relationship questions ("what depends on X") |
+
+Fusion: `score(c) = Σ_arm weight_arm / (60 + rank_arm(c))`, weights vector=1.0, bm25=1.0, semantic=0.8, graph=1.2.
+
+## 4. Functional Requirements
+
+| ID | Requirement |
+|---|---|
+| FR-1 | Index `.md`/`.txt` files recursively into chunked, embedded, FTS-indexed store |
+| FR-2 | Re-indexing a doc is idempotent (delete old chunks first) |
+| FR-3 | Build KG incrementally per index operation |
+| FR-4 | `search()` returns top-k results with chunk_id, doc_id, doc_title, heading, text snippet, fused score |
+| FR-5 | Response includes per-arm hit lists for explainability |
+| FR-6 | Empty/whitespace query → empty results, no crash |
+| FR-7 | Graph arm degrades gracefully (empty when no entity match) |
+
+## 5. Data Model
+
+```sql
+docs(doc_id PK, title, path, indexed_at)
+chunks(chunk_id PK, doc_id, doc_title, ordinal, heading, text, vector JSON)
+chunks_fts(chunk_id UNINDEXED, doc_id, doc_title, heading, text)  -- FTS5 porter
+kg_entities(entity PK, kind, chunk_count)
+kg_edges(src, dst, rel, weight, PK(src,dst,rel))
+```
+
+## 6. Non-Functional
+
+- **NFR-1**: stdlib only (sqlite3, json, re, hashlib, math)
+- **NFR-2**: 20-chunk corpus indexes in <1s; queries <100ms
+- **NFR-3**: deterministic — HashEmbedder is seeded hashing, no randomness
+- **NFR-4**: pluggable embedder — swap `HashEmbedder.embed()` for sentence-transformers/Titan without touching arms
+
+## 7. CLI
+
+```bash
+PYTHONPATH=src python3 -m hybrag index examples/corpus --db rag.db
+PYTHONPATH=src python3 -m hybrag query "why did checkout fail" --db rag.db
+PYTHONPATH=src python3 -m hybrag stats --db rag.db
+```
