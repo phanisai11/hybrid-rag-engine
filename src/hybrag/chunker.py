@@ -39,10 +39,15 @@ def chunk_document(doc_id: str, title: str, text: str,
         if not words:
             continue
         step = max(1, size - overlap)
-        for start in range(0, len(words), step):
+        starts = list(range(0, len(words), step))
+        for i, start in enumerate(starts):
             window = words[start:start + size]
-            if len(window) < 15 and start > 0:
-                break  # tail fragment too small — merge into previous
+            if len(window) < 15 and i > 0 and chunks and \
+                    chunks[-1].doc_id == doc_id and \
+                    chunks[-1].heading == heading:
+                # tail fragment too small — merge into previous chunk
+                chunks[-1].text += " " + " ".join(window)
+                break
             prefix = f"{heading}\n" if heading else ""
             chunks.append(Chunk(
                 chunk_id=f"{doc_id}#c{ordinal:03d}", doc_id=doc_id,
