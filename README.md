@@ -20,6 +20,8 @@ Fusion: RRF `Σ w/(60+rank)` — every arm contributes, none dominates.
 ```bash
 PYTHONPATH=src python3 -m hybrag index examples/corpus --db rag.db
 PYTHONPATH=src python3 -m hybrag query "why did checkout fail" --db rag.db
+PYTHONPATH=src python3 -m hybrag answer "payment postgres connection refused" --db rag.db
+PYTHONPATH=src python3 -m hybrag eval examples/golden.json --db rag.db   # recall@k
 PYTHONPATH=src python3 -m hybrag stats --db rag.db
 ```
 
@@ -43,15 +45,17 @@ Q: payment-service kafka consumer lag
 │   ├── store.py     sqlite + FTS5 + JSON vectors
 │   ├── graph.py     KG builder + query-time expansion
 │   ├── search.py    4 arms + RRF fusion
-│   └── cli.py       index/query/stats
-├── tests/test_hybrag.py   (12 tests)
+│   ├── answer.py    extractive answer + citations
+│   ├── eval.py      golden-set recall@k
+│   └── cli.py       index/query/answer/eval/stats
+├── tests/test_hybrag.py   (17 tests)
 └── examples/corpus/       5-doc platform corpus
 ```
 
 ## Tests
 
 ```bash
-PYTHONPATH=src pytest tests/ -v    # 12 tests
+PYTHONPATH=src pytest tests/ -v    # 17 tests
 ```
 
 ## Production mapping

@@ -100,3 +100,51 @@ def test_results_have_citations(search):
 def test_empty_query_safe(search):
     res = search.search("", top_k=3)
     assert res["results"] == []
+
+
+# -- answer synthesis ----------------------------------------------------------
+from hybrag.answer import synthesize
+
+
+def test_answer_returns_text_and_citations(search):
+    res = search.search("payment postgres connection refused", top_k=5)
+    ans = synthesize("payment postgres connection refused", res["results"])
+    assert ans["answer"] and len(ans["answer"]) <= 650
+    assert len(ans["citations"]) == len(res["results"])
+    assert ans["citations"][0]["doc"]
+
+
+def test_answer_empty_results():
+    ans = synthesize("anything", [])
+    assert ans["answer"] is None
+    assert "no relevant" in ans["note"]
+
+
+# -- golden-set eval -------------------------------------------------------------
+from hybrag.eval import evaluate, load_golden
+
+GOLDEN = Path(__file__).parent.parent / "examples" / "golden.json"
+
+
+def test_eval_perfect_on_corpus(search):
+    metrics = evaluate(search, load_golden(GOLDEN), top_k=5)
+    assert metrics["cases"] == 5
+    assert metrics["hit_rate"] == 1.0
+    assert metrics["mean_recall"] == 1.0
+    assert all(c["hit"] for c in metrics["per_case"])
+
+
+def test_eval_detects_miss(tmp_path, search):
+    bad = [{"query": "quantum blockchain orchestration",
+            "expect_docs": ["onboarding-platform"]}]
+    metrics = evaluate(search, bad, top_k=2)
+    assert metrics["hit_rate"] == 0.0
+    assert metrics["per_case"][0]["hit"] is False
+
+
+def test_eval_metrics_shape(search):
+    metrics = evaluate(search, load_golden(GOLDEN)[:2], top_k=3)
+    assert set(metrics) == {"cases", "top_k", "hit_rate",
+                            "mean_recall", "per_case"}
+    for c in metrics["per_case"]:
+        assert {"query", "expected", "retrieved", "recall", "hit"} <= set(c)

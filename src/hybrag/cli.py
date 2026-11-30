@@ -6,6 +6,8 @@ import json
 import sys
 from pathlib import Path
 
+from .answer import synthesize
+from .eval import evaluate, load_golden
 from .search import HybridSearch
 
 DEFAULT_DB = "rag.db"
@@ -25,6 +27,17 @@ def main(argv=None) -> int:
     q.add_argument("--db", default=DEFAULT_DB)
     q.add_argument("--top-k", type=int, default=5)
     q.add_argument("--json", action="store_true")
+
+    a = sub.add_parser("answer", help="retrieve + synthesize a cited answer")
+    a.add_argument("question")
+    a.add_argument("--db", default=DEFAULT_DB)
+    a.add_argument("--top-k", type=int, default=5)
+
+    e = sub.add_parser("eval", help="score retrieval against a golden set")
+    e.add_argument("golden", type=Path, help="JSON: [{query, expect_docs}]")
+    e.add_argument("--db", default=DEFAULT_DB)
+    e.add_argument("--top-k", type=int, default=5)
+    e.add_argument("--json", action="store_true")
 
     s = sub.add_parser("stats", help="index stats")
     s.add_argument("--db", default=DEFAULT_DB)
@@ -54,6 +67,33 @@ def main(argv=None) -> int:
                 print(f"[{i}] {r['doc_title']} › {r['heading'] or '(intro)'} "
                       f"(score {r['score']})")
                 print(f"    {r['text'][:200]}...")
+    elif args.cmd == "answer":
+        res = hs.search(args.question, args.top_k)
+        ans = synthesize(args.question, res["results"])
+        if ans["answer"] is None:
+            print("No relevant chunks found for that question.")
+        else:
+            print(f"Q: {ans['query']}\n")
+            print(ans["answer"])
+            print("\nSources:")
+            for c in ans["citations"]:
+                print(f"  - {c['doc']} › {c['heading']} "
+                      f"({c['chunk_id']}, score {c['score']})")
+    elif args.cmd == "eval":
+        metrics = evaluate(hs, load_golden(args.golden), args.top_k)
+        if args.json:
+            print(json.dumps(metrics, indent=2))
+        else:
+            print(f"cases={metrics['cases']} top_k={metrics['top_k']} "
+                  f"hit_rate={metrics['hit_rate']} "
+                  f"mean_recall={metrics['mean_recall']}")
+            for c in metrics["per_case"]:
+                mark = "HIT " if c["hit"] else "MISS"
+                print(f"  [{mark}] recall={c['recall']:.2f} "
+                      f"Q: {c['query'][:60]}")
+                if not c["hit"]:
+                    print(f"        expected={c['expected']} "
+                          f"got={c['retrieved'][:4]}")
     else:
         print(json.dumps(hs.stats(), indent=2))
     hs.close()

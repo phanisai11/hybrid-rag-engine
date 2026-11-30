@@ -50,6 +50,16 @@
 | TC-Q2 | "auth token expiry" | results all have chunk_id, doc_title, text |
 | TC-Q3 | "" (empty) | results == [] |
 
+### Answer & eval
+
+| ID | Scenario | Expected |
+|---|---|---|
+| TC-A1 | `synthesize()` on real results | answer ≤ ~650 chars, citations mirror results |
+| TC-A2 | `synthesize()` on empty results | answer=None, note explains |
+| TC-EV1 | `evaluate()` on examples/golden.json (5 cases) | hit_rate=1.0, mean_recall=1.0 |
+| TC-EV2 | nonsense query vs corpus | hit_rate=0.0, per_case.hit=False |
+| TC-EV3 | metrics dict shape | cases/top_k/hit_rate/mean_recall/per_case keys |
+
 ## 3. Input → Output Examples
 
 ### Index

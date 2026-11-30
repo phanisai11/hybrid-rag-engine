@@ -23,7 +23,9 @@ query ──► 4 arms in parallel ──► RRF fusion ──► rerank ──�
 | `store.py` | SQLite: `docs`, `chunks` (with JSON vector), `chunks_fts` (FTS5 porter) |
 | `graph.py` | `GraphBuilder` — entity extraction (capitalized phrases, hyphenated IDs, tech keywords), co-occurrence + explicit relation edges (`depends on`, `owned by`...); `expand()` for query-time graph walk |
 | `search.py` | `HybridSearch` — 4 arms + `_rrf()` fusion + `search()`/`index_file()` |
-| `cli.py` | `hybrag index|query|stats` |
+| `answer.py` | `synthesize()` — extractive answer + citations over fused results |
+| `eval.py` | `evaluate()` — golden-set recall@k / hit-rate metrics |
+| `cli.py` | `hybrag index|query|answer|eval|stats` |
 
 ## 3. Retrieval Arms
 
@@ -47,6 +49,8 @@ Fusion: `score(c) = Σ_arm weight_arm / (60 + rank_arm(c))`, weights vector=1.0,
 | FR-5 | Response includes per-arm hit lists for explainability |
 | FR-6 | Empty/whitespace query → empty results, no crash |
 | FR-7 | Graph arm degrades gracefully (empty when no entity match) |
+| FR-8 | `answer` synthesizes a cited extractive response; empty retrieval → explicit no-answer |
+| FR-9 | `eval` scores retrieval against a labeled golden set (hit-rate, mean recall@k) |
 
 ## 5. Data Model
 
@@ -70,5 +74,7 @@ kg_edges(src, dst, rel, weight, PK(src,dst,rel))
 ```bash
 PYTHONPATH=src python3 -m hybrag index examples/corpus --db rag.db
 PYTHONPATH=src python3 -m hybrag query "why did checkout fail" --db rag.db
+PYTHONPATH=src python3 -m hybrag answer "payment postgres connection refused" --db rag.db
+PYTHONPATH=src python3 -m hybrag eval examples/golden.json --db rag.db
 PYTHONPATH=src python3 -m hybrag stats --db rag.db
 ```

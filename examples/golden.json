@@ -1,0 +1,12 @@
+[
+  {"query": "how do new engineers get kubectl access and VPN",
+   "expect_docs": ["onboarding-platform"]},
+  {"query": "what was the root cause of the SEV-1 checkout outage",
+   "expect_docs": ["incident-postmortem-checkout"]},
+  {"query": "how long do JWT access tokens live before refresh",
+   "expect_docs": ["auth-service-design"]},
+  {"query": "payment-service postgres-primary connection refused what to check",
+   "expect_docs": ["payment-service-runbook"]},
+  {"query": "kafka-orders consumer lag poison messages dead letter queue",
+   "expect_docs": ["kafka-orders-pipeline"]}
+]
