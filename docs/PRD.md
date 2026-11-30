@@ -9,9 +9,13 @@ A from-scratch hybrid retrieval engine demonstrating the four-arm pattern used i
 ```
 corpus/*.md ──► chunker ──► chunks[] ──┬─► store.chunks + chunks_fts (BM25)
                                       ├─► store.chunks.vector (JSON, cosine arm)
-                                      └─► graph.kg_entities/kg_edges (GraphRAG)
+                                      ├─► graph.kg_entities/kg_edges/kg_communities
+                                      └─► expand.expansions (learned terms)
 
-query ──► 4 arms in parallel ──► RRF fusion ──► rerank ──► cited results
+query ──► 4 arms in parallel ──► RRF fusion ──► coverage rerank ──► cited results
+                                                            │
+answer ──► synthesize(top chunk + citations)          eval ──► golden recall@k
+explain ──► per-arm ranks + graph neighborhood
 ```
 
 ### Modules
@@ -65,6 +69,8 @@ chunks(chunk_id PK, doc_id, doc_title, ordinal, heading, text, vector JSON)
 chunks_fts(chunk_id UNINDEXED, doc_id, doc_title, heading, text)  -- FTS5 porter
 kg_entities(entity PK, kind, chunk_count)
 kg_edges(src, dst, rel, weight, PK(src,dst,rel))
+kg_communities(entity PK, community)          -- union-find partitions
+expansions(term PK, related JSON, score)      -- learned term associations
 ```
 
 ## 6. Non-Functional
@@ -73,6 +79,7 @@ kg_edges(src, dst, rel, weight, PK(src,dst,rel))
 - **NFR-2**: 20-chunk corpus indexes in <1s; queries <100ms
 - **NFR-3**: deterministic — HashEmbedder is seeded hashing, no randomness
 - **NFR-4**: pluggable embedder — swap `HashEmbedder.embed()` for sentence-transformers/Titan without touching arms
+- **NFR-5**: pluggable vector store — `store.chunks.vector` (JSON+cosine) swaps for Pinecone (or pgvector/AOSS) behind the same `all_vectors()`/`add_chunk()` interface
 
 ## 7. CLI
 

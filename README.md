@@ -65,9 +65,9 @@ PYTHONPATH=src pytest tests/ -v    # 25 tests
 | Demo piece | Production equivalent |
 |---|---|
 | HashEmbedder | sentence-transformers / Titan / Cohere Embed |
-| SQLite + FTS5 | pgvector + tsvector / OpenSearch / AOSS |
-| SYNONYMS map | learned synonyms / LLM query expansion |
-| kg_entities/kg_edges | Neptune / Neo4j / Aurora relational graph |
+| SQLite + FTS5 | **Pinecone** (vector arm) + pgvector + tsvector / OpenSearch / AOSS (BM25 arm) |
+| SYNONYMS map | learned synonyms / LLM query expansion (+ corpus-learned `expansions` table) |
+| kg_entities/kg_edges/kg_communities | Neptune / Neo4j / Aurora relational graph |
 | RRF fusion | same — industry-standard fusion |
 
 ## Deeper retrieval mechanics
