@@ -39,6 +39,11 @@ def main(argv=None) -> int:
     e.add_argument("--top-k", type=int, default=5)
     e.add_argument("--json", action="store_true")
 
+    x = sub.add_parser("explain", help="show per-arm contribution for a query")
+    x.add_argument("question")
+    x.add_argument("--db", default=DEFAULT_DB)
+    x.add_argument("--top-k", type=int, default=3)
+
     s = sub.add_parser("stats", help="index stats")
     s.add_argument("--db", default=DEFAULT_DB)
 
@@ -94,6 +99,24 @@ def main(argv=None) -> int:
                 if not c["hit"]:
                     print(f"        expected={c['expected']} "
                           f"got={c['retrieved'][:4]}")
+    elif args.cmd == "explain":
+        g = hs.graph.explain(args.question)
+        res = hs.search(args.question, args.top_k, explain=True)
+        print(f"Q: {args.question}\n")
+        print("Graph entities:", ", ".join(g["query_entities"]) or "(none)")
+        print(f"Graph neighbors: {len(g['neighbors'])} | "
+              f"community members: {g['community_members_total']} "
+              f"across communities")
+        for e in g["edges"][:8]:
+            print(f"  edge: {e['src']} -[{e['rel']}]-> {e['dst']} "
+                  f"(w={e['weight']})")
+        print()
+        for i, r in enumerate(res["results"], 1):
+            ranks = r.get("arm_ranks", {})
+            arms = " ".join(f"{a}={ranks[a] or '-'}" for a in
+                            ("vector", "bm25", "semantic", "graph"))
+            print(f"[{i}] {r['doc_title']} › {r['heading'] or '(intro)'} "
+                  f"score={r['score']}  arms: {arms}")
     else:
         print(json.dumps(hs.stats(), indent=2))
     hs.close()

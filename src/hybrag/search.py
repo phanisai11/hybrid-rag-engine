@@ -2,13 +2,11 @@
 fused with Reciprocal Rank Fusion (RRF), then a light rerank."""
 from __future__ import annotations
 
-import json
-import re
-import sqlite3
 from collections import defaultdict
 from pathlib import Path
 
 from .embed import HashEmbedder, cosine
+from .expand import TermExpander, _tokens
 from .graph import GraphBuilder
 from .store import Store
 
@@ -26,19 +24,14 @@ SYNONYMS = {
     "queue": ["kafka", "sqs", "pubsub", "backlog"],
     "incident": ["outage", "postmortem", "sev", "escalation"],
 }
-_TOKEN = re.compile(r"[a-z0-9]+")
-
-
-def _tokens(text: str) -> set[str]:
-    return set(_TOKEN.findall(text.lower()))
-
-
 class HybridSearch:
     def __init__(self, db_path: str | Path):
         self.store = Store(db_path)
         self.db_path = str(db_path)
         self.embedder = HashEmbedder()
         self.graph = GraphBuilder(db_path)
+        self.expander = TermExpander(self.store.conn)
+        self._expander_dirty = True
 
     # -- arms ------------------------------------------------------------
     def _vector_arm(self, qvec, limit=20):
@@ -53,17 +46,29 @@ class HybridSearch:
         terms = " OR ".join(f'"{t}"' for t in _tokens(query))
         return self.store.fts_search(terms or query, limit)
 
+    def _ensure_expander(self):
+        if self._expander_dirty:
+            rows = self.store.conn.execute(
+                "SELECT chunk_id, text FROM chunks").fetchall()
+            self.expander.build(
+                [{"chunk_id": c, "text": t} for c, t in rows])
+            self._expander_dirty = False
+
     def _semantic_arm(self, query, limit=20):
-        """Synonym-expanded FTS — catches docs that use different words."""
+        """Expanded FTS — static synonyms + corpus-learned associations."""
+        self._ensure_expander()
         expanded = set(_tokens(query))
         for t in list(expanded):
             expanded.update(SYNONYMS.get(t, []))
-        q = " OR ".join(f'"{t}"' for t in sorted(expanded)[:12])
+        expanded.update(self.expander.expand(query))
+        q = " OR ".join(f'"{t}"' for t in sorted(expanded)[:16])
         return self.store.fts_search(q, limit)
 
     def _graph_arm(self, query, limit=20):
-        """Boost chunks containing entities related to query entities."""
+        """Boost chunks containing entities related to query entities —
+        1-hop neighbors plus same-community entities."""
         rel = self.graph.expand(query)
+        rel |= self.graph.community_expand(query)
         if not rel:
             return []
         qmarks = ",".join("?" * len(rel))
@@ -89,7 +94,8 @@ class HybridSearch:
                 scores[cid] += weights.get(arm, 1.0) / (k + rank + 1)
         return dict(scores)
 
-    def search(self, query: str, top_k: int = 5) -> dict:
+    def search(self, query: str, top_k: int = 5,
+               explain: bool = False) -> dict:
         if not query or not query.strip():
             return {"query": query, "arms": {}, "results": []}
         qvec = self.embedder.embed(query)
@@ -100,19 +106,47 @@ class HybridSearch:
             "graph": self._graph_arm(query),
         }
         fused = self._rrf(arms)
-        ranked = sorted(fused.items(), key=lambda x: -x[1])[:top_k]
+        # coverage rerank: exact query-token overlap breaks RRF ties toward
+        # chunks that literally contain the asked-about terms
+        q_toks = _tokens(query)
+        candidates = sorted(fused.items(), key=lambda x: -x[1])[:top_k * 3]
+        texts_all = self.store.chunk_texts([c for c, _ in candidates])
+        reranked = []
+        for cid, s in candidates:
+            c_toks = _tokens(texts_all.get(cid, {}).get("text", ""))
+            coverage = len(q_toks & c_toks) / max(1, len(q_toks))
+            reranked.append((cid, s * (1.0 + coverage)))
+        reranked.sort(key=lambda x: -x[1])
+        ranked = reranked[:top_k]
         texts = self.store.chunk_texts([c for c, _ in ranked])
-        return {
-            "query": query,
-            "arms": {a: [c for c, _ in v[:5]] for a, v in arms.items()},
-            "results": [
-                {"chunk_id": cid, "score": round(s, 4),
+        arm_ranks = self._arm_ranks(arms) if explain else None
+        results = []
+        for cid, s in ranked:
+            if cid not in texts:
+                continue
+            r = {"chunk_id": cid, "score": round(s, 4),
                  "doc_id": texts[cid]["doc_id"],
                  "doc_title": texts[cid]["doc_title"],
                  "heading": texts[cid]["heading"],
                  "text": texts[cid]["text"][:400]}
-                for cid, s in ranked if cid in texts],
+            if explain:
+                r["arm_ranks"] = {a: (arm_ranks[a].get(cid) or {}).get("rank")
+                                  for a in arms}
+            results.append(r)
+        return {
+            "query": query,
+            "arms": {a: [c for c, _ in v[:5]] for a, v in arms.items()},
+            "results": results,
         }
+
+    @staticmethod
+    def _arm_ranks(arms: dict) -> dict:
+        """chunk_id -> {rank, score} per arm, for explain output."""
+        out = {}
+        for arm, ranked in arms.items():
+            out[arm] = {cid: {"rank": i + 1, "score": round(s, 4)}
+                        for i, (cid, s) in enumerate(ranked)}
+        return out
 
     def index_file(self, path: str | Path, doc_id: str | None = None):
         from .chunker import chunk_document
@@ -129,6 +163,8 @@ class HybridSearch:
         self.graph.build([
             {"chunk_id": c.chunk_id, "doc_id": c.doc_id, "text": c.text}
             for c in chunks])
+        self.graph.build_communities()
+        self._expander_dirty = True
         return len(chunks)
 
     def stats(self):

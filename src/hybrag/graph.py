@@ -37,6 +37,8 @@ class GraphBuilder:
         CREATE TABLE IF NOT EXISTS kg_edges(
           src TEXT, dst TEXT, rel TEXT, weight REAL DEFAULT 1.0,
           PRIMARY KEY(src,dst,rel));
+        CREATE TABLE IF NOT EXISTS kg_communities(
+          entity TEXT PRIMARY KEY, community INT);
         """)
 
     def _entities_in(self, text: str) -> set[str]:
@@ -93,10 +95,84 @@ class GraphBuilder:
             frontier = nxt
         return seen
 
+    def build_communities(self) -> int:
+        """Union-find over kg_edges → connected components. Each component
+        becomes a 'community' — the GraphRAG community-summarization idea,
+        simplified to hard partitions for explainability."""
+        parent: dict[str, str] = {}
+
+        def find(x: str) -> str:
+            parent.setdefault(x, x)
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        def union(a: str, b: str) -> None:
+            ra, rb = find(a), find(b)
+            if ra != rb:
+                parent[rb] = ra
+
+        for s, d, r, w in self.conn.execute(
+                "SELECT src, dst, rel, weight FROM kg_edges"):
+            # weak single co-occurrence edges (0.2) don't merge communities;
+            # explicit relations and repeated co-occurrence do
+            if r != "co-occurs" or w >= 0.4:
+                union(s, d)
+        self.conn.execute("DELETE FROM kg_communities")
+        comm_of: dict[str, int] = {}
+        next_id = 0
+        for e, in self.conn.execute("SELECT entity FROM kg_entities"):
+            root = find(e)
+            if root not in comm_of:
+                comm_of[root] = next_id
+                next_id += 1
+            self.conn.execute(
+                "INSERT OR REPLACE INTO kg_communities VALUES(?,?)",
+                (e, comm_of[root]))
+        self.conn.commit()
+        return next_id
+
+    def _community_of(self, entities: set[str]) -> set[str]:
+        """All entities sharing a community with any of `entities`."""
+        if not entities:
+            return set()
+        qmarks = ",".join("?" * len(entities))
+        rows = self.conn.execute(
+            f"SELECT c2.entity FROM kg_communities c1 "
+            f"JOIN kg_communities c2 ON c1.community = c2.community "
+            f"WHERE c1.entity IN ({qmarks})", tuple(entities)).fetchall()
+        return {r[0] for r in rows}
+
+    def community_expand(self, query: str) -> set[str]:
+        """Entities in the same communities as query entities."""
+        q_ents = {e.lower() for e in self._entities_in(query)}
+        return self._community_of(q_ents) - q_ents
+
+    def explain(self, query: str) -> dict:
+        """Which entities/edges the graph arm would use for this query."""
+        q_ents = sorted(e.lower() for e in self._entities_in(query))
+        neighbors = sorted(self.expand(query) - set(q_ents))
+        comm_mates = sorted(self.community_expand(query))
+        edges = []
+        for e in q_ents:
+            for s, d, r, w in self.conn.execute(
+                    "SELECT src, dst, rel, weight FROM kg_edges "
+                    "WHERE src=? OR dst=?", (e, e)):
+                edges.append({"src": s, "dst": d, "rel": r,
+                              "weight": round(w, 2)})
+        return {"query_entities": q_ents, "neighbors": neighbors,
+                "community_members": comm_mates[:20],
+                "community_members_total": len(comm_mates),
+                "edges": edges[:20]}
+
     def stats(self) -> dict:
         e = self.conn.execute("SELECT COUNT(*) c FROM kg_entities").fetchone()[0]
         d = self.conn.execute("SELECT COUNT(*) c FROM kg_edges").fetchone()[0]
-        return {"entities": e, "edges": d}
+        c = self.conn.execute(
+            "SELECT COUNT(DISTINCT community) c FROM kg_communities"
+        ).fetchone()[0]
+        return {"entities": e, "edges": d, "communities": c}
 
     def close(self):
         self.conn.close()

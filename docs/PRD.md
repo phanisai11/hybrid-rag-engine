@@ -21,11 +21,12 @@ query ──► 4 arms in parallel ──► RRF fusion ──► rerank ──�
 | `chunker.py` | Markdown section-aware chunking (~120 words, 20 overlap), heading-prefixed chunks |
 | `embed.py` | `HashEmbedder` — deterministic 256-dim signed feature hashing; `cosine()` |
 | `store.py` | SQLite: `docs`, `chunks` (with JSON vector), `chunks_fts` (FTS5 porter) |
-| `graph.py` | `GraphBuilder` — entity extraction (capitalized phrases, hyphenated IDs, tech keywords), co-occurrence + explicit relation edges (`depends on`, `owned by`...); `expand()` for query-time graph walk |
+| `graph.py` | `GraphBuilder` — entity extraction (capitalized phrases, hyphenated IDs, tech keywords), co-occurrence + explicit relation edges; `expand()` 1-hop walk, `build_communities()` union-find partitions, `community_expand()`, `explain()` |
+| `expand.py` | `TermExpander` — corpus-learned term associations (co-occurrence conditional probability, stopword-filtered) persisted in `expansions` table |
 | `search.py` | `HybridSearch` — 4 arms + `_rrf()` fusion + `search()`/`index_file()` |
 | `answer.py` | `synthesize()` — extractive answer + citations over fused results |
 | `eval.py` | `evaluate()` — golden-set recall@k / hit-rate metrics |
-| `cli.py` | `hybrag index|query|answer|eval|stats` |
+| `cli.py` | `hybrag index|query|answer|eval|explain|stats` |
 
 ## 3. Retrieval Arms
 
@@ -33,10 +34,11 @@ query ──► 4 arms in parallel ──► RRF fusion ──► rerank ──�
 |---|---|---|
 | vector | cosine(qvec, chunk_vec) top-20 | semantic paraphrases |
 | bm25 | FTS5 `bm25()` on OR-ed quoted tokens | exact terms, IDs, error strings |
-| semantic | synonym-expanded FTS (SYNONYMS map) | vocabulary mismatch ("db"→"database") |
-| graph | query entities → 1-hop neighbors → chunk entity-hit ratio | relationship questions ("what depends on X") |
+| semantic | FTS over static SYNONYMS + corpus-learned associations | vocabulary mismatch + corpus jargon |
+| graph | query entities → 1-hop neighbors + same-community entities → chunk entity-hit ratio | relationship questions ("what depends on X") |
 
 Fusion: `score(c) = Σ_arm weight_arm / (60 + rank_arm(c))`, weights vector=1.0, bm25=1.0, semantic=0.8, graph=1.2.
+Rerank: `final = fused × (1 + |query_tokens ∩ chunk_tokens| / |query_tokens|)` over top-3k candidates.
 
 ## 4. Functional Requirements
 
@@ -51,6 +53,9 @@ Fusion: `score(c) = Σ_arm weight_arm / (60 + rank_arm(c))`, weights vector=1.0,
 | FR-7 | Graph arm degrades gracefully (empty when no entity match) |
 | FR-8 | `answer` synthesizes a cited extractive response; empty retrieval → explicit no-answer |
 | FR-9 | `eval` scores retrieval against a labeled golden set (hit-rate, mean recall@k) |
+| FR-10 | `explain` returns per-arm ranks per result + graph entities/neighbors/communities used |
+| FR-11 | Semantic arm combines static synonyms with corpus-learned associations |
+| FR-12 | Graph arm expands via 1-hop neighbors and community co-members |
 
 ## 5. Data Model
 
@@ -76,5 +81,6 @@ PYTHONPATH=src python3 -m hybrag index examples/corpus --db rag.db
 PYTHONPATH=src python3 -m hybrag query "why did checkout fail" --db rag.db
 PYTHONPATH=src python3 -m hybrag answer "payment postgres connection refused" --db rag.db
 PYTHONPATH=src python3 -m hybrag eval examples/golden.json --db rag.db
+PYTHONPATH=src python3 -m hybrag explain "kafka consumer lag" --db rag.db
 PYTHONPATH=src python3 -m hybrag stats --db rag.db
 ```

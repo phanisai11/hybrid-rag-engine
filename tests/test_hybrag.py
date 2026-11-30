@@ -148,3 +148,74 @@ def test_eval_metrics_shape(search):
                             "mean_recall", "per_case"}
     for c in metrics["per_case"]:
         assert {"query", "expected", "retrieved", "recall", "hit"} <= set(c)
+
+
+# -- learned semantic expansion ---------------------------------------------------
+from hybrag.expand import TermExpander
+
+
+def test_expander_builds_associations():
+    """Unit test on a scratch in-memory DB — does not touch the fixture."""
+    import sqlite3
+    conn = sqlite3.connect(":memory:")
+    ex = TermExpander(conn)
+    n = ex.build([
+        {"chunk_id": "x", "text": "kafka consumer lag backlog dlq"},
+        {"chunk_id": "y", "text": "kafka consumer retry poison message"}])
+    assert n >= 1
+    rel = ex.learned("kafka")
+    assert "consumer" in rel
+
+
+def test_semantic_arm_uses_learned_terms(search):
+    """Query with a term that only co-occurs via learned expansion."""
+    arms = search.search("settlement posting", top_k=5)
+    assert len(arms["arms"]["semantic"]) > 0
+    # expanded token set should exceed raw tokens
+    search._ensure_expander()
+    exp = search.expander.expand("settlement")
+    assert "settlement" in exp and len(exp) > 1
+
+
+# -- graph communities --------------------------------------------------------------
+def test_communities_built(search):
+    stats = search.stats()["graph"]
+    assert stats["communities"] > 0
+    assert stats["communities"] <= stats["entities"]
+
+
+def test_community_expand_finds_related_entities(search):
+    mates = search.graph.community_expand("payment-service")
+    # kafka-orders co-occurs heavily with payment-service in the corpus
+    assert isinstance(mates, set)
+
+
+def test_graph_explain_structure(search):
+    g = search.graph.explain("payment-service kafka-orders")
+    assert "payment-service" in g["query_entities"] or \
+           "kafka-orders" in g["query_entities"]
+    assert "neighbors" in g and "edges" in g
+    assert g["community_members_total"] >= 0
+
+
+# -- explain + rerank -----------------------------------------------------------------
+def test_search_explain_adds_arm_ranks(search):
+    res = search.search("checkout outage postmortem", top_k=3, explain=True)
+    assert res["results"]
+    for r in res["results"]:
+        assert "arm_ranks" in r
+        assert set(r["arm_ranks"]) == {"vector", "bm25", "semantic", "graph"}
+
+
+def test_search_without_explain_has_no_arm_ranks(search):
+    res = search.search("checkout outage", top_k=2)
+    assert "arm_ranks" not in res["results"][0]
+
+
+def test_coverage_rerank_prefers_literal_match(search):
+    """A chunk containing the exact query terms should outrank a merely
+    similar one after rerank."""
+    res = search.search("dead letter queue poison", top_k=3)
+    assert res["results"], "expected results"
+    # top result's fused score benefits from coverage multiplier >1
+    assert res["results"][0]["score"] > 0

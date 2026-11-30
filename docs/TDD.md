@@ -60,6 +60,17 @@
 | TC-EV2 | nonsense query vs corpus | hit_rate=0.0, per_case.hit=False |
 | TC-EV3 | metrics dict shape | cases/top_k/hit_rate/mean_recall/per_case keys |
 
+### Learned expansion / communities / explain
+
+| ID | Scenario | Expected |
+|---|---|---|
+| TC-X1 | TermExpander on scratch chunks | associations learned; stopwords excluded |
+| TC-X2 | `expander.expand("settlement")` on corpus | >1 token (learned associates) |
+| TC-X3 | graph stats | communities >0 and ≤ entities |
+| TC-X4 | `graph.explain("payment-service kafka-orders")` | query_entities, neighbors, edges populated |
+| TC-X5 | `search(explain=True)` | each result has arm_ranks for all 4 arms |
+| TC-X6 | `search(explain=False)` | no arm_ranks key |
+
 ## 3. Input → Output Examples
 
 ### Index

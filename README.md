@@ -22,6 +22,7 @@ PYTHONPATH=src python3 -m hybrag index examples/corpus --db rag.db
 PYTHONPATH=src python3 -m hybrag query "why did checkout fail" --db rag.db
 PYTHONPATH=src python3 -m hybrag answer "payment postgres connection refused" --db rag.db
 PYTHONPATH=src python3 -m hybrag eval examples/golden.json --db rag.db   # recall@k
+PYTHONPATH=src python3 -m hybrag explain "kafka consumer lag" --db rag.db  # per-arm ranks
 PYTHONPATH=src python3 -m hybrag stats --db rag.db
 ```
 
@@ -47,15 +48,16 @@ Q: payment-service kafka consumer lag
 │   ├── search.py    4 arms + RRF fusion
 │   ├── answer.py    extractive answer + citations
 │   ├── eval.py      golden-set recall@k
-│   └── cli.py       index/query/answer/eval/stats
-├── tests/test_hybrag.py   (17 tests)
+│   ├── expand.py    corpus-learned term associations (semantic arm)
+│   └── cli.py       index/query/answer/eval/explain/stats
+├── tests/test_hybrag.py   (25 tests)
 └── examples/corpus/       5-doc platform corpus
 ```
 
 ## Tests
 
 ```bash
-PYTHONPATH=src pytest tests/ -v    # 17 tests
+PYTHONPATH=src pytest tests/ -v    # 25 tests
 ```
 
 ## Production mapping
@@ -67,3 +69,10 @@ PYTHONPATH=src pytest tests/ -v    # 17 tests
 | SYNONYMS map | learned synonyms / LLM query expansion |
 | kg_entities/kg_edges | Neptune / Neo4j / Aurora relational graph |
 | RRF fusion | same — industry-standard fusion |
+
+## Deeper retrieval mechanics
+
+- **Semantic arm v2**: static `SYNONYMS` + *corpus-learned* associations — `expand.py` mines chunk co-occurrence (P(b|a) ≥ 0.25, stopword-filtered, top-4/term) into an `expansions` table, rebuilt lazily on index change. Covers jargon synonyms can't ("settlement"→"ledger-worker").
+- **Graph communities**: union-find over `kg_edges` (explicit relations + repeated co-occurrence ≥0.4) partitions the KG into communities; the graph arm expands query entities through 1-hop neighbors *and* same-community entities.
+- **Coverage rerank**: after RRF, candidates get `score × (1 + query-token coverage)` — literal term matches break fusion ties.
+- **`explain`**: per-result `arm_ranks` shows exactly which arm ranked each chunk where — full retrieval explainability.
